@@ -217,12 +217,13 @@ function openEventModal(event) {
   .then(response => response.json())
   .then(data => {
         if (data.success) {
-        
-             renderCalendar();
-        
+          // Clase llena: quedó en lista de espera con 1 crédito apartado
+          if (data.status === 'waitlist') alert(data.message);
+          renderCalendar();
           closeEv();
+        } else {
+          alert(data.message || "No se pudo registrar la reservación.");
         }
-
   })
   .catch(error => {
     console.error('Error en la solicitud:', error);
@@ -251,9 +252,14 @@ function openEventModal(event) {
         },
         body: datos.toString()
       })
-      .then(response => response.text())
-      .then(data => {
-       
+      .then(response => response.text().then(texto => ({ ok: response.ok, texto })))
+      .then(({ ok, texto }) => {
+        if (!ok) {
+          alert(texto || "No se pudo cancelar la reservación.");
+          return;
+        }
+        // Avisa si se le asignó el lugar a alguien de la lista de espera
+        if (texto.includes("lista de espera")) alert(texto);
         renderCalendar();
         closeEv();
            

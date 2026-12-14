@@ -150,6 +150,8 @@ function cargarClases(day) {
         const btn = document.createElement('div');
         var reservable = '<a class="btn-rcoloresCoaches[index]eservar" style="color: #747373;">RESERVAR</a>';;
         if (clase.abierta == "1" || clase.waitlist_disponible == "1") {
+          // Clase llena: el botón entra a la lista de espera (aparta 1 crédito, se devuelve si no alcanza lugar)
+          const textoBoton = clase.abierta == "1" ? "RESERVAR" : "LISTA DE ESPERA";
 
           reservable = `<p class="btn-bebida" href=""
                 onclick="handleReserva(event)"
@@ -160,7 +162,7 @@ function cargarClases(day) {
                 data-iddisciplina="${clase.id_disciplina}" 
                 data-id="${clase.id}" 
                 data-idcoach="${clase.id_coach}">
-                RESERVAR
+                ${textoBoton}
              </p>`;
 
         }
@@ -752,7 +754,8 @@ function confirmacion(el) {
           <div style="display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; padding: 20px;">
             <img src="assets/images/wait.svg" style="width: 80px" alt="Waitlist">
             <h2>¡Estás en Lista de Espera!</h2>
-            <p>La clase está llena, pero te hemos anotado. Te avisaremos por correo si se libera un lugar.</p>
+            <p>La clase está llena, pero te hemos anotado. Apartamos 1 crédito: si se libera un lugar se te asigna automáticamente y te avisamos por correo.</p>
+            <p>Si no alcanzas lugar antes de que inicie la clase, te devolvemos el crédito. Si ya no puedes ir, sal de la lista desde tu perfil.</p>
             <a href="profile.php?set=reservaciones" class="confirmar-reserva-btn">Ver mis reservas</a>
           </div>`;
       }
@@ -770,7 +773,7 @@ function confirmacion(el) {
         window.location.href = 'profile.php';
       }
       else {
-        alert('Error al registrar reservación');
+        alert(data.message || 'Error al registrar reservación');
       }
     })
     .catch(error => {

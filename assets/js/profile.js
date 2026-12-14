@@ -64,11 +64,17 @@ function openCalendar() {
                 document.getElementById("modalSmoothie").textContent += "(" + info.event.extendedProps.momento + ")";
             }
             var data = info.event.extendedProps.qr;
-            new QRCode(document.getElementById("qrcode"), {
-                text: data,
-                width: 300,
-                height: 300
-            });
+            if (info.event.extendedProps.en_espera) {
+                // Sin lugar todavia: el QR aparece cuando se confirme
+                document.getElementById("qrcode").innerHTML =
+                    `<p style="text-align:center;">Estás en la lista de espera (lugar #${info.event.extendedProps.posicion_espera}). Ya apartamos 1 crédito: si se libera un lugar se te asigna automáticamente y te llega un correo. Si la clase inicia sin que alcances lugar, te devolvemos el crédito. Tu QR aparecerá aquí.</p>`;
+            } else {
+                new QRCode(document.getElementById("qrcode"), {
+                    text: data,
+                    width: 300,
+                    height: 300
+                });
+            }
             var invit = parseInt(info.event.extendedProps.invitado) + 1;
 
             document.getElementById('modalInvitado').innerHTML = `<ion-icon name="person" aria-hidden="true"></ion-icon> x${invit}`;
@@ -77,7 +83,7 @@ function openCalendar() {
                 document.getElementById("buttonModal").innerHTML = `
             <button class="m11" onclick="cancelReserv(${info.event.id}, ${info.event.extendedProps.alumno}, ${info.event.extendedProps.classID}, ${info.event.extendedProps.invitado}, '${info.event.title}')">
                 <ion-icon name="close-circle-outline" aria-hidden="true"></ion-icon>
-                Cancelar
+                ${info.event.extendedProps.en_espera ? "Salir de la lista" : "Cancelar"}
             </button>
             `;
             }
@@ -394,9 +400,13 @@ function cancelReserv(eventId, userId, clasId, tieneInvitado, title) {
             },
             body: datos.toString()
         })
-            .then(response => response.text())
-            .then(data => {
-
+            // El servidor valida dueño y limite de 6 h: si rechaza, mostramos el motivo
+            .then(response => response.text().then(texto => ({ ok: response.ok, texto })))
+            .then(({ ok, texto }) => {
+                if (!ok) {
+                    alert(texto || "No se pudo cancelar la reservación.");
+                    return;
+                }
 
                 setTimeout(function () {
                     document.getElementById('eventoModal').style.display = "none";

@@ -32,6 +32,11 @@ ADD COLUMN IF NOT EXISTS fecha_ingreso_espera TIMESTAMP NULL AFTER en_espera;
 -- Crear índice para optimizar búsquedas de lista de espera
 CREATE INDEX IF NOT EXISTS idx_en_espera ON reservaciones(en_espera, idClase, fecha_ingreso_espera);
 
+-- DIC 2026: la lista de espera aparta 1 crédito al entrar (se devuelve si no alcanza lugar)
+-- 1 = se le descontó el crédito al entrar a la lista; 0 = reservas viejas (sin crédito apartado)
+ALTER TABLE reservaciones
+ADD COLUMN IF NOT EXISTS credito_espera TINYINT(1) NOT NULL DEFAULT 0 AFTER fecha_ingreso_espera;
+
 -- ============================================
 -- DATOS INICIALES (OPCIONAL)
 -- ============================================

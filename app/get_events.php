@@ -1,6 +1,17 @@
 <?php
+// Solo staff (mismo criterio que app/index.php): antes devolvia nombres de alumnos sin sesion
+session_start();
+if (empty($_SESSION['idUser']) || !in_array((int) ($_SESSION['tipoUser'] ?? 0), [3, 4], true)) {
+    http_response_code(403);
+    header('Content-Type: application/json');
+    echo json_encode([]);
+    exit;
+}
 include '../db.php';
 include '../error_log.php';
+// Respaldo del cron: saca de la lista de espera a quien no alcanzo lugar en clases ya iniciadas
+require_once __DIR__ . '/../lista_espera.php';
+limpiarListaEsperaIniciadas($conn);
 
 $sql = "SELECT id, id_coach, aforo, reservados, id_disciplina, hora_inicio, hora_fin FROM clases";
 $result = $conn->query($sql);
@@ -13,10 +24,12 @@ $sqlA = "SELECT
             reservaciones.alumno, 
             reservaciones.invitado,
             reservaciones.sabor,
-            reservaciones.momento
+            reservaciones.momento,
+            reservaciones.en_espera
          FROM reservaciones 
          INNER JOIN users ON reservaciones.alumno = users.id 
-         WHERE reservaciones.idClase = ?";
+         WHERE reservaciones.idClase = ?
+         ORDER BY reservaciones.en_espera ASC, reservaciones.fecha_ingreso_espera ASC, reservaciones.id ASC";
 
 
 $events = [];
@@ -66,6 +79,7 @@ while ($row = $result->fetch_assoc()) {
     $resultA = $stmtA->get_result();
     // Imprimir lista
     $alumnos = "<ul>";
+    $posicion_espera = 0;
    
     while ($rowA = $resultA->fetch_assoc()) {
         $name1 = htmlspecialchars($rowA['nombre']);
@@ -86,12 +100,19 @@ while ($row = $result->fetch_assoc()) {
         $onclick = "cancelReserv($a1,$a2,$idEvent,$a3,'$disciplina')";
         $onclick2 = "addInvitado($a1,$a2,$idEvent)";
         $asistencia = 1 + $rowA['invitado'];
-        $alumnos.= '<li style="display: flex;justify-content: space-between;">
-        <p>' . $name . ' (x' . $asistencia . ')</p>
+        // Lista de espera: van al final en orden de llegada, sin lugar ni boton de invitado
+        $en_espera = (int) $rowA['en_espera'] === 1;
+        $etiqueta_espera = '';
+        if ($en_espera) {
+            $posicion_espera++;
+            $etiqueta_espera = ' <span style="background:#f0ad4e;color:#fff;border-radius:10px;padding:1px 8px;font-size:.8em;">En espera #' . $posicion_espera . '</span>';
+        }
+        $alumnos.= '<li style="display: flex;justify-content: space-between;' . ($en_espera ? 'opacity:.75;' : '') . '">
+        <p>' . $name . ' (x' . $asistencia . ')' . $etiqueta_espera . '</p>
         <p style="border-left: 1px solid #c5c5c5; padding-left: 1rem;">'.$sabor.$momento.'</p>
         <div style="display: flex;gap: 10px;">
         <i class="fas fa-trash-alt trash" onclick="' . $onclick . '"></i> 
-        <i class="fas fa-user-plus add" onclick="' . $onclick2 . '"></i>
+        ' . ($en_espera ? '' : '<i class="fas fa-user-plus add" onclick="' . $onclick2 . '"></i>') . '
         </div>
         </li>';
     }

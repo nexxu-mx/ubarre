@@ -9,6 +9,10 @@ session_start();
 $id = $_SESSION['idUser'];
 date_default_timezone_set('America/Mexico_City');
 
+// Respaldo del cron: saca de la lista de espera a quien no alcanzo lugar en clases ya iniciadas
+require_once __DIR__ . '/lista_espera.php';
+limpiarListaEsperaIniciadas($conn);
+
 // Obtener y formatear los parámetros de la URL
 $start = isset($_GET['start']) ? date('Y-m-d H:i:s', strtotime($_GET['start'])) : null;
 $end = isset($_GET['end']) ? date('Y-m-d H:i:s', strtotime($_GET['end'])) : null;
@@ -29,7 +33,8 @@ function generarToken16Digitos() {
 }
 
 // CONSULTA CON FILTRO DE FECHAS  
-$sql = "SELECT id, alumno, clase, idClase, instructor, invitado, activo, dura, inicio, fin, fechaReserva, sabor, momento
+$sql = "SELECT id, alumno, clase, idClase, instructor, invitado, activo, dura, inicio, fin, fechaReserva, sabor, momento,
+               en_espera, fecha_ingreso_espera
         FROM reservaciones 
         WHERE alumno = ? AND inicio BETWEEN ? AND ?";
 $stmt = $conn->prepare($sql);
@@ -37,6 +42,10 @@ $stmt->bind_param("iss", $id, $start, $end);
 $stmt->execute();
 $result = $stmt->get_result();
 $stmtC = $conn->prepare("SELECT aforo, reservados FROM clases WHERE id = ?");
+// Lugar en la lista de espera (orden de llegada, igual que la promocion en cancel_reserv.php)
+$stmtPos = $conn->prepare("SELECT COUNT(*) AS antes FROM reservaciones
+                            WHERE idClase = ? AND en_espera = 1
+                              AND (fecha_ingreso_espera < ? OR (fecha_ingreso_espera = ? AND id < ?))");
 $eventos = [];
 
 while ($row = $result->fetch_assoc()) {
@@ -100,6 +109,22 @@ while ($row = $result->fetch_assoc()) {
               </svg>';
   $estatus = '<img class="icono-reserva" src="assets/images/svg/reservado.svg"
                                     alt="Clase reservada ícono">';
+
+  // En lista de espera: sin QR (no tiene lugar), siempre puede salirse y no puede invitar
+  $en_espera = (int) ($row["en_espera"] ?? 0) === 1;
+  $posicion_espera = null;
+  if ($en_espera) {
+    $fecha_espera = $row["fecha_ingreso_espera"] ?? '';
+    $id_reserva = (int) $row["id"];
+    $stmtPos->bind_param("issi", $idClase, $fecha_espera, $fecha_espera, $id_reserva);
+    $stmtPos->execute();
+    $posicion_espera = (int) $stmtPos->get_result()->fetch_assoc()['antes'] + 1;
+    $estatus = '<img class="icono-reserva" src="assets/images/svg/waiting_list.svg" alt="Lista de espera ícono">'
+             . '<span style="margin-left:6px;">En lista de espera · lugar #' . $posicion_espera . '</span>';
+    $qr = '';
+    $cancelable = true;
+    $invitable = false;
+  }
   
   $eventos[] = [
     "id" => $row["id"],
@@ -117,7 +142,9 @@ while ($row = $result->fetch_assoc()) {
     "start" => $row["inicio"],
     "end" => $row["fin"],
     "sabor"=> $row["sabor"],
-    "momento"=> $row["momento"]
+    "momento"=> $row["momento"],
+    "en_espera" => $en_espera,
+    "posicion_espera" => $posicion_espera
   ];
 }
 $stmtC->close();

@@ -115,84 +115,98 @@ if ($ilimitado == 1) {
 
 
 $stmtCheck->close();
-// Verificar si la clase está llena (TICKET 2: Wait List) Lógica de Lista de Espera
-$enEspera = 0;
-$fechaIngresoEspera = null;
 
-// Si reservados ya alcanzó o superó el aforo se va a espera
-if ($reservados >= $aforo) {
-    // Clase llena - agregar a wait list
-    $enEspera = 1;
-    $fechaIngresoEspera = date('Y-m-d H:i:s');
+// Una clase que ya inició no admite reservas ni lista de espera
+if (strtotime($inicio) <= time()) {
+    echo json_encode(["status" => "error", "message" => "La clase ya inició"]);
+    exit();
 }
 
-// Insertar la reserva (si pasó todas las validaciones)
-$stmt = $conn->prepare("INSERT INTO reservaciones (clase, idClase, alumno, dura, instructor, idInstructor, invitado, activo, sabor, momento, inicio, fin, fechaReserva, en_espera, fecha_ingreso_espera) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-$stmt->bind_param("sssssssssssssss", $clase, $idClase, $alumno, $dura, $instructor, $idInstructor, $invitado, $activo, $sabor, $momento, $inicio, $fin, $fechaReserva, $enEspera, $fechaIngresoEspera);
+// No inscribir dos veces a la misma clase (con ilimitado el limite es por dia, no por clase)
+$stmtMisma = $conn->prepare("SELECT id FROM reservaciones WHERE alumno = ? AND idClase = ? LIMIT 1");
+$stmtMisma->bind_param("is", $alumno, $idClase);
+$stmtMisma->execute();
+if ($stmtMisma->get_result()->num_rows > 0) {
+    $stmtMisma->close();
+    echo json_encode(["status" => "duplicate", "message" => "Ya estás inscrito en esta clase"]);
+    exit();
+}
+$stmtMisma->close();
 
-if ($stmt->execute()) {
-    $stmt->close();
-        // Solo incrementar reservados si NO está en wait list
-    if ($enEspera == 0) {
-        // --- FLUJO CON CUPO DISPONIBLE ---
-        
-        // Aumentar reservados en tabla clases
-        $stmtR = $conn->prepare("UPDATE clases SET reservados = reservados + 1 WHERE id = ?");
-        $stmtR->bind_param("i", $idClase);
-        $stmtR->execute();
-        $stmtR->close();
+require_once __DIR__ . '/lista_espera.php';
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
-        //Descontar crédito al usuario
-        $stmtUR = $conn->prepare("UPDATE users SET credit = credit - 1 WHERE id = ?");
-        $stmtUR->bind_param("i", $alumno);
-        $stmtUR->execute();
-        $stmtUR->close();
+// Todo en una transaccion: credito, lugar y reserva se aplican juntos o nada
+try {
+    $conn->begin_transaction();
 
-        //Descontar Smoothie si corresponde
-        if ($restarSmoothie) {
-            $stmtSmoothie = $conn->prepare("UPDATE users SET total_smoothies = total_smoothies - 1 WHERE id = ?");
-            $stmtSmoothie->bind_param("i", $alumno);
-            $stmtSmoothie->execute();
-            $stmtSmoothie->close();
-        }
-
-        // Enviar Mail Éxito
-        $mail_mailing = $_SESSION['email'];
-        $mail_asunto = "Reservaste $clase";
-        $mail_motivo = "$clase";
-        $mail_motivo2 = "Te esperamos en $clase el $inicio";
-        $mail_descripcion = "Tu reservación de $clase con $instructor el $inicio, se agendó de manera exitosa! Puedes revistar los detalles de tu reserva en tu perfil.";
-        $mail_tabla = "Recuerda que puedes cancelar tu reservación hasta con 6 horas de anticipación.";
-        include 'success_mail.php';
-
-        echo json_encode(["status" => "success"]);
-        exit();
-
-    } else {
-        // --- FLUJO LISTA DE ESPERA (Aforo lleno) ---
-        // NO aumentamos 'reservados' en 'clases' ni descontamos créditos del usuario
-
-        // Enviar Mail Lista de Espera
-        $mail_mailing = $_SESSION['email'];
-        $mail_asunto = "En Lista de Espera - $clase";
-        $mail_motivo = "Lista de Espera - $clase";
-        $mail_motivo2 = "Estás en lista de espera para $clase";
-        $mail_descripcion = "Has sido agregado a la lista de espera para $clase con $instructor el $inicio. Te notificaremos si se libera un lugar.";
-        $mail_tabla = "Si alguien cancela, serás promovido automáticamente.";
-        include 'success_mail.php';
-
-        echo json_encode(["status" => "waitlist", "message" => "Agregado a lista de espera"]);
+    // 1. Descontar el credito de forma atomica (tanto con lugar como en lista de espera:
+    //    en la lista el credito queda apartado y se devuelve si no alcanza lugar)
+    $stmtUR = $conn->prepare("UPDATE users SET credit = credit - 1 WHERE id = ? AND credit > 0");
+    $stmtUR->bind_param("i", $alumno);
+    $stmtUR->execute();
+    $conCredito = $stmtUR->affected_rows === 1;
+    $stmtUR->close();
+    if (!$conCredito) {
+        $conn->rollback();
+        echo json_encode(["status" => "nocredit"]);
         exit();
     }
-} else {
+
+    // 2. Apartar el lugar de forma atomica: si dos personas van por el ultimo lugar, solo una lo
+    //    obtiene y la otra entra a la lista de espera (antes ambas quedaban confirmadas = sobrecupo)
+    $stmtLugar = $conn->prepare("UPDATE clases SET reservados = reservados + 1 WHERE id = ? AND reservados < aforo");
+    $stmtLugar->bind_param("i", $idClase);
+    $stmtLugar->execute();
+    $lugarApartado = $stmtLugar->affected_rows === 1;
+    $stmtLugar->close();
+
+    $enEspera = $lugarApartado ? 0 : 1;
+    $fechaIngresoEspera = $lugarApartado ? null : date('Y-m-d H:i:s');
+    $creditoEspera = $enEspera;
+
+    // 3. Smoothie solo con lugar confirmado (en lista se descuenta al ser promovido)
+    if ($lugarApartado && $restarSmoothie) {
+        $stmtSmoothie = $conn->prepare("UPDATE users SET total_smoothies = total_smoothies - 1 WHERE id = ? AND total_smoothies > 0");
+        $stmtSmoothie->bind_param("i", $alumno);
+        $stmtSmoothie->execute();
+        $stmtSmoothie->close();
+    }
+
+    // 4. La reserva
+    $stmt = $conn->prepare("INSERT INTO reservaciones (clase, idClase, alumno, dura, instructor, idInstructor, invitado, activo, sabor, momento, inicio, fin, fechaReserva, en_espera, fecha_ingreso_espera, credito_espera) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt->bind_param("ssssssssssssssss", $clase, $idClase, $alumno, $dura, $instructor, $idInstructor, $invitado, $activo, $sabor, $momento, $inicio, $fin, $fechaReserva, $enEspera, $fechaIngresoEspera, $creditoEspera);
+    $stmt->execute();
+    $stmt->close();
+
+    $conn->commit();
+} catch (Throwable $e) {
+    try { $conn->rollback(); } catch (Throwable $e2) {}
+    error_log("registrar_reservacion: no se pudo registrar (alumno $alumno, clase $idClase): " . $e->getMessage());
     echo json_encode(['status' => 'error', 'message' => 'No se pudo registrar']);
     exit();
 }
 
-// Cerrar todas las conexiones
-$stmtCredit->close();
-$stmtC->close();
-$stmt->close();
-$conn->close();
+if ($enEspera == 0) {
+    enviarCorreoListaEspera([
+        'mail_mailing' => $_SESSION['email'],
+        'mail_asunto' => "Reservaste $clase",
+        'mail_motivo' => "$clase",
+        'mail_motivo2' => "Te esperamos en $clase el $inicio",
+        'mail_descripcion' => "Tu reservación de $clase con $instructor el $inicio, se agendó de manera exitosa! Puedes revistar los detalles de tu reserva en tu perfil.",
+        'mail_tabla' => "Recuerda que puedes cancelar tu reservación hasta con 6 horas de anticipación.",
+    ]);
+    echo json_encode(["status" => "success"]);
+    exit();
+}
 
-?>
+enviarCorreoListaEspera([
+    'mail_mailing' => $_SESSION['email'],
+    'mail_asunto' => "En Lista de Espera - $clase",
+    'mail_motivo' => "Lista de Espera - $clase",
+    'mail_motivo2' => "Estás en lista de espera para $clase",
+    'mail_descripcion' => "Has sido agregado a la lista de espera para $clase con $instructor el $inicio. Apartamos 1 crédito para asegurar tu lugar: si alguien cancela, se te asigna automáticamente y te avisamos por correo.",
+    'mail_tabla' => "Si no se libera un lugar antes de que inicie la clase, te devolvemos el crédito. Si ya no puedes asistir, sal de la lista desde tu perfil y también se te devuelve.",
+]);
+echo json_encode(["status" => "waitlist", "message" => "Agregado a lista de espera"]);
+exit();

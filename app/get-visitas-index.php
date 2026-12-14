@@ -17,6 +17,7 @@ $query = "
     FROM reservaciones
     WHERE 
         YEAR(FROM_UNIXTIME(fechaReserva)) = ?
+        AND COALESCE(en_espera, 0) = 0
     GROUP BY MONTH(FROM_UNIXTIME(fechaReserva))
     ORDER BY mes ASC
 ";

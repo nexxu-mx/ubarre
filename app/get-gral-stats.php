@@ -8,7 +8,7 @@ try {
     $query_visitas = "
         SELECT COUNT(*) as total
         FROM reservaciones
-        
+        WHERE COALESCE(en_espera, 0) = 0
     ";
     $stmt = $conn->prepare($query_visitas);
     $stmt->execute();

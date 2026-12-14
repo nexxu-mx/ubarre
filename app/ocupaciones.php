@@ -71,6 +71,7 @@ if ($result->num_rows > 0) {
                     FROM reservaciones r
                     LEFT JOIN users u ON r.alumno = u.id
                     WHERE r.idClase = '".$clase['id']."'
+                      AND COALESCE(r.en_espera, 0) = 0
                 ";
                 $resReserv = $conn->query($sqlReserv);
 

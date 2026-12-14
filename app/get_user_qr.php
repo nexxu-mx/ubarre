@@ -24,11 +24,14 @@ $result = $stmt->get_result();
 
 if ($row = $result->fetch_assoc()) {
     $name = $row['nombre'] . " " . $row['apellido'];
-    $stmtC = $conn->prepare("SELECT clase, dura, instructor, invitado, activo, asiste, inicio FROM reservaciones WHERE id = ?");
+    $stmtC = $conn->prepare("SELECT clase, dura, instructor, invitado, activo, asiste, inicio, en_espera FROM reservaciones WHERE id = ?");
     $stmtC->bind_param("i", $id_event);
     $stmtC->execute();
     $resultC = $stmtC->get_result();
-  if ($rowC = $resultC->fetch_assoc()) {
+  if (($rowC = $resultC->fetch_assoc()) && (int) $rowC['en_espera'] === 1) {
+        // Sigue en lista de espera: no tiene lugar ni se le ha cobrado
+        echo json_encode(["error" => "Esta persona sigue en lista de espera: aún no tiene lugar en la clase."]);
+  } elseif ($rowC) {
         //invitados mas 1, en esta ocacion no se manejan invitados por lo que debe ser uno
         $lugares = (int)$rowC['invitado'] + 1;
         $asistencias = (int)$rowC['asiste'];

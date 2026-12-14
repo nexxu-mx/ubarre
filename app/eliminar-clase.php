@@ -1,4 +1,11 @@
 <?php
+// Solo staff (mismo criterio que app/index.php): antes cualquiera podia borrar clases sin sesion
+session_start();
+if (empty($_SESSION['idUser']) || !in_array((int) ($_SESSION['tipoUser'] ?? 0), [3, 4], true)) {
+    http_response_code(403);
+    echo "Acceso denegado";
+    exit;
+}
 include '../db.php';
 
 // Verificar conexión
@@ -16,7 +23,7 @@ if (isset($data['id'])) {
     $conn->begin_transaction();
 
     // Buscar reservaciones relacionadas
-    $stmtC = $conn->prepare("SELECT clase, alumno, invitado FROM reservaciones WHERE idClase = ?");
+    $stmtC = $conn->prepare("SELECT clase, alumno, invitado, en_espera, credito_espera FROM reservaciones WHERE idClase = ?");
     if ($stmtC) {
         $stmtC->bind_param("i", $id);
         if ($stmtC->execute()) {
@@ -31,7 +38,9 @@ if (isset($data['id'])) {
                     while ($rowC = $resultC->fetch_assoc()) {
                         $client = $rowC['alumno'];
                         $invitado = $rowC['invitado'];
-                        $lnum = $invitado + 1;
+                        // Lista de espera: se devuelve solo el credito apartado al entrar (las viejas no pagaron)
+                        $en_espera = (int) $rowC['en_espera'] === 1;
+                        $lnum = $en_espera ? (int) $rowC['credito_espera'] : $invitado + 1;
                         $clase = $rowC['clase'];
 
                         $stmtUR->bind_param("ii", $lnum, $client);
@@ -49,7 +58,13 @@ if (isset($data['id'])) {
                             $mail_mailing = $rowA['mail'];
                             $mail_asunto = "Reservación Cancelada";
                             $mail_motivo = "Reservación de $clase";
-                            $mail_motivo2 = "Tu reservación de tu clase fue cancelada, y tus créditos serán devueltos.";
+                            if (!$en_espera) {
+                                $mail_motivo2 = "Tu reservación de tu clase fue cancelada, y tus créditos serán devueltos.";
+                            } elseif ($lnum > 0) {
+                                $mail_motivo2 = "La clase en la que estabas en lista de espera fue cancelada. Te devolvimos el crédito que habías apartado.";
+                            } else {
+                                $mail_motivo2 = "La clase en la que estabas en lista de espera fue cancelada.";
+                            }
                             $mail_descripcion = "Si no reconoces esta operación, favor de reportarla al área de administración.";
                             $mail_tabla = " ";
                             include '../success_mail.php';
